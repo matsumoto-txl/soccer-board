@@ -100,6 +100,14 @@ dialog .f span{font-size:12px;color:var(--sub)}
 dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 .loaded{font-size:13px;padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--accent) 12%,transparent);margin-bottom:8px}
 .loaded b{font-weight:bold}
+.ed-row{display:flex;gap:8px;align-items:center}
+.ed-row .ed-main{flex:1;min-width:0}
+.ed-st{font-size:12px;margin-top:2px;color:var(--sub)}
+.ed-st.ok{color:#15803d}
+.ed-st.dirty{color:#b45309;font-weight:bold}
+.pick-item{display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:6px 8px}
+.pick-item .main{flex:1;min-width:0}
+.pick-item .main .muted{display:block}
 .empty{color:var(--sub);text-align:center;padding:16px 0;font-size:14px}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%);background:#1c2420;color:#fff;
   padding:9px 16px;border-radius:12px;font-size:14px;z-index:50;width:max-content;max-width:min(90vw,420px);text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -187,12 +195,13 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <!-- フォーメーション -->
 <section class="page" id="p-formations">
+  <button class="pri" id="newFormBtn" style="width:100%;margin-bottom:8px;padding:12px;font-size:16px">＋ 新規作成</button>
   <button id="recvFormBtn" style="width:100%;margin-bottom:10px;padding:10px">📥 受け取ったフォーメーションを読み込む</button>
   <div class="card">
     <div class="title-line">保存したフォーメーション</div>
     <div id="formList"></div>
   </div>
-  <p class="muted">ボード画面で「保存…」→「フォーメーションとして保存」で追加できます。「送る」で1つだけをほかの人に渡せます（受け取った人は上の「受け取ったフォーメーションを読み込む」から）。</p>
+  <p class="muted">「＋ 新規作成」でボード画面に移り、新しいフォーメーションを作れます（名前は「保存…」で付けます）。「開く」で保存したものをボードで編集できます。「送る」で1つだけをほかの人に渡せます（受け取った人は上の「受け取ったフォーメーションを読み込む」から）。</p>
 </section>
 
 <!-- 試合 -->
@@ -351,6 +360,27 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
     <button id="svMatch">試合のフォーメーションとして保存（新規）</button>
   </div>
   <div class="btns"><button id="svCancel">キャンセル</button></div>
+</dialog>
+
+<!-- 何を編集するかを選ぶ（v1.02.0） -->
+<dialog id="dlgEdPick">
+  <h3>何を編集しますか</h3>
+  <button class="pri" id="epNew" style="width:100%;margin-bottom:10px">＋ 新しいフォーメーションを作る</button>
+  <div class="title-line">保存したフォーメーションを編集する</div>
+  <div id="epList" style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto"></div>
+  <p class="muted" style="margin:8px 0 0">試合の先発は「試合」タブの「先発」から開きます。</p>
+  <div class="btns"><button id="epCancel">閉じる</button></div>
+</dialog>
+
+<!-- 保存していない変更があるときの確認（v1.02.0） -->
+<dialog id="dlgGuard">
+  <h3>保存していない変更があります</h3>
+  <p id="gdMsg" style="margin:0 0 10px;font-size:14px"></p>
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <button class="pri" id="gdSave">保存して切り替える</button>
+    <button class="danger" id="gdDiscard">保存せずに切り替える（変更は消えます）</button>
+    <button id="gdCancel">やめる</button>
+  </div>
 </dialog>
 
 <dialog id="dlgForm">
@@ -542,7 +572,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <script>
 'use strict';
-const APP_VERSION='1.01.1';
+const APP_VERSION='1.02.0';
 const SCHEMA=1;
 const W=68, H=105; // ピッチ（m）
 const R=3.1;        // 駒の半径
@@ -661,7 +691,8 @@ async function loadAll(){
     if(!S.settings.teamName&&ct.name){S.settings.teamName=ct.name;await setMeta('settings',S.settings)}
     if(S.settings.teamName&&ct.name!==S.settings.teamName){ct.name=S.settings.teamName;await saveTeams()}
   }
-  S.board=await getMeta('workBoard',null)||newBoard(11);
+  S.board=await getMeta('workBoard',null);
+  if(!S.board){S.board=newBoard(11);markClean()}
   if(!S.board.arrows) S.board.arrows=[];
 }
 let saveBoardTimer;
@@ -669,6 +700,7 @@ function persistBoard(){
   clearTimeout(saveBoardTimer);saveBoardTimer=setTimeout(()=>setMeta('workBoard',S.board),300);
   const src=S.board&&S.board.src, vm=src&&src.type==='match'&&S.matches.find(m=>m.id===src.id);
   if(vm&&!vm.deletedAt){vm.board=boardSnapshot();saveMatchSoon(vm)}
+  updateEditStatus();
 }
 function saveSettings(){return setMeta('settings',S.settings)}
 
@@ -967,20 +999,19 @@ function renderBoard(){
   document.getElementById('pitchHint').textContent=S.draw?'ピッチ上をドラッグして矢印を描きます（駒は動きません）。終わったら「矢印を描く」をもう一度押してください。'
     :'駒はドラッグで移動。駒をタップで選び、控えの選手かほかの駒をタップで入れ替え。';
   // 読み込み元
+  // 何を編集しているか・保存の状態・切り替え（v1.02.0）
   const li=document.getElementById('loadedInfo');
+  S.viewAt=null;
   if(b.src){
     const src=b.src.type==='formation'?S.formations.find(f=>f.id===b.src.id):S.matches.find(m=>m.id===b.src.id);
-    if(src && !src.deletedAt){
-      if(b.src.type==='formation'){S.viewAt=null;li.innerHTML=`フォーメーション <b>${esc(src.name)}</b> を編集中`}
-      else{
-        S.viewAt=null;
-        li.innerHTML=`試合 <b>${esc(src.date)} vs ${esc(src.opponent||'—')}</b>${src.competition?` <span class="tagm">${esc(src.competition)}</span>`:''} の先発を編集中（変えた並びはこの試合に保存されます）`
-          +`<div class="row" style="margin-top:6px"><button class="sm pri" id="liRec">📋 試合の記録の画面へ</button></div>`;
-        document.getElementById('liRec').onclick=()=>openRecord(src.id);
-      }
-    }
-    else {b.src=null;S.viewAt=null;li.textContent='新しいボード（未保存）'}
-  } else {S.viewAt=null;li.innerHTML='新しいボード（未保存）<div class="muted" style="margin-top:2px">試合の記録は「試合」タブの「新しい試合を記録する」から始めます。</div>'}
+    if(!src||src.deletedAt) b.src=null;
+  }
+  const head=edHead(b);
+  li.innerHTML=`<div class="ed-row"><div class="ed-main">${head}<div class="ed-st" id="edStatus"></div></div><button class="sm" id="liSwitch">切り替え…</button></div>`
+    +(b.src&&b.src.type==='match'?`<div class="row" style="margin-top:6px"><button class="sm pri" id="liRec">📋 試合の記録の画面へ</button></div>`:'');
+  document.getElementById('liSwitch').onclick=openPickDlg;
+  if(b.src&&b.src.type==='match'){const id=b.src.id;document.getElementById('liRec').onclick=()=>openRecord(id)}
+  updateEditStatus();
   document.getElementById('clockCard').hidden=true; // 時計は試合の記録の画面へ移した（v0.10.0）
   drawField();drawPieces();renderBench();
 }
@@ -1240,17 +1271,109 @@ document.getElementById('kitSeg').onclick=ev=>{const k=ev.target.dataset.kit;if(
 document.getElementById('oppChk').onchange=ev=>{S.board.showOpp=ev.target.checked;persistBoard();renderBoard()};
 document.getElementById('oppColor').oninput=ev=>{S.board.oppColor=ev.target.value;persistBoard();drawPieces()};
 document.getElementById('ballChk').onchange=ev=>{S.board.showBall=ev.target.checked;persistBoard();renderBoard()};
-document.getElementById('newBoardBtn').onclick=()=>{
-  if(!confirm('新しいボードにします。いまのボードで保存していない変更は消えます（保存済みのデータは変わりません）。'))return;
-  S.board=newBoard(S.board.size);S.selected=null;S.selOpp=null;persistBoard();renderBoard();
+document.getElementById('newBoardBtn').onclick=()=>confirmSwitch(()=>{
+  S.board=newBoard(S.board.size);markClean();S.selected=null;S.selOpp=null;persistBoard();renderBoard();
+},'新しいボード');
+// draft / _clean は作業用の目印（workBoard だけに持つ。フォーメーション・試合には保存しない）
+function boardSnapshot(){const b=clone(S.board);delete b.src;delete b.draft;delete b._clean;return b}
+
+// ---------- 何を編集しているか・保存していない変更の確認（v1.02.0） ----------
+// キーの順番に左右されない比べ方
+function stableStr(o){
+  if(Array.isArray(o)) return '['+o.map(stableStr).join(',')+']';
+  if(o&&typeof o==='object') return '{'+Object.keys(o).filter(k=>o[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+stableStr(o[k])).join(',')+'}';
+  return JSON.stringify(o);
+}
+// ボードに読み込んだときと同じ形にそろえてから比べる
+function normBoard(bd){const b=Object.assign(newBoard(bd.size||11),clone(bd));if(!b.arrows)b.arrows=[];delete b.src;delete b.draft;delete b._clean;return stableStr(b)}
+// 保存先の無いボード: 作った直後の中身を覚えておき、それと比べる
+function markClean(){S.board._clean=stableStr(boardSnapshot())}
+function isDirty(){
+  const b=S.board, src=b.src;
+  if(src&&src.type==='match') return false; // 試合の先発は自動で保存される
+  if(src&&src.type==='formation'){
+    const f=S.formations.find(x=>x.id===src.id);
+    if(!f||f.deletedAt) return true;
+    return stableStr(boardSnapshot())!==normBoard(f.board);
+  }
+  return b._clean==null || stableStr(boardSnapshot())!==b._clean; // 分からないときは「変更あり」に倒す
+}
+function edHead(b){
+  const src=b.src;
+  if(src&&src.type==='formation'){const f=S.formations.find(x=>x.id===src.id);return `編集中: フォーメーション <b>${esc(f.name)}</b>`}
+  if(src&&src.type==='match'){const m=S.matches.find(x=>x.id===src.id);
+    return `編集中: 試合 <b>${esc(m.date)} vs ${esc(m.opponent||'—')}</b>${m.competition?` <span class="tagm">${esc(m.competition)}</span>`:''} の先発`}
+  if(b.draft==='formation') return '編集中: <b>新しいフォーメーション</b>（まだ名前なし）';
+  return '編集中: <b>新しいボード</b>（保存先なし）';
+}
+function updateEditStatus(){
+  const el=document.getElementById('edStatus');if(!el||!S.board)return;
+  const b=S.board, src=b.src;
+  if(src&&src.type==='match'){el.className='ed-st';el.textContent='変更はこの試合に自動で保存されます';return}
+  const d=isDirty();
+  if(src&&src.type==='formation'){
+    el.className='ed-st '+(d?'dirty':'ok');
+    el.textContent=d?'● 保存していない変更があります（「保存…」でこのフォーメーションに上書き）':'✓ 保存済み';return;
+  }
+  el.className='ed-st'+(d?' dirty':'');
+  el.textContent=b.draft==='formation'
+    ?(d?'● まだ保存していません（「保存…」で名前を付けて保存）':'まだ保存していません（「保存…」で名前を付けて保存）')
+    :(d?'● まだ保存していません（「保存…」でフォーメーションか試合として保存）':'まだ何も変えていません。試合の記録は「試合」タブから始めます');
+}
+// 切り替える前の確認。変更が無ければそのまま切り替える
+const dlgGuard=document.getElementById('dlgGuard');let guardNext=null;
+function confirmSwitch(next,toLabel){
+  if(!isDirty()){next();return}
+  guardNext=next;
+  const b=S.board, src=b.src, f=src&&src.type==='formation'&&S.formations.find(x=>x.id===src.id);
+  document.getElementById('gdMsg').textContent=(f?`フォーメーション「${f.name}」`:b.draft==='formation'?'新しいフォーメーション':'いまのボード')
+    +`に、保存していない変更があります。${toLabel?`${toLabel}に`:''}切り替える前にどうしますか？`;
+  document.getElementById('gdSave').textContent=f?'上書き保存して切り替える':'名前を付けて保存して切り替える';
+  dlgGuard.showModal();
+}
+document.getElementById('gdCancel').onclick=()=>{guardNext=null;dlgGuard.close()};
+document.getElementById('gdDiscard').onclick=()=>{const n=guardNext;guardNext=null;dlgGuard.close();n&&n()};
+document.getElementById('gdSave').onclick=async()=>{
+  const n=guardNext;guardNext=null;dlgGuard.close();
+  const src=S.board.src, f=src&&src.type==='formation'&&S.formations.find(x=>x.id===src.id);
+  if(f){f.board=boardSnapshot();f.updatedAt=now();await put('formations',f);toast('上書き保存しました');renderAllLists();n&&n()}
+  else openFormDlg(null,n); // 名前を付けて保存できたら切り替える（キャンセルなら切り替えない）
 };
-function boardSnapshot(){const b=clone(S.board);delete b.src;return b}
+function startNewFormation(){
+  confirmSwitch(()=>{
+    const kit=S.board.kit;
+    S.board=newBoard(S.board.size||11);S.board.kit=kit;S.board.draft='formation';markClean();
+    S.selected=null;S.selOpp=null;S.viewAt=null;persistBoard();showPage('board');renderBoard();
+    toast('新しいフォーメーションを作ります。並べたら「保存…」で名前を付けてください');
+  },'新しいフォーメーション');
+}
+document.getElementById('newFormBtn').onclick=startNewFormation;
+// 何を編集するかを選ぶ
+const dlgEdPick=document.getElementById('dlgEdPick');
+function openPickDlg(){
+  const b=S.board, cur=b.src&&b.src.type==='formation'?b.src.id:null;
+  const fs=S.formations.filter(f=>!f.deletedAt).sort((a,c)=>c.updatedAt.localeCompare(a.updatedAt));
+  document.getElementById('epList').innerHTML=fs.length?fs.map(f=>`<button class="pick-item${f.id===cur?' pri':''}" data-id="${f.id}">${miniBoard(f.board)}
+    <span class="main"><b>${esc(f.name)}</b><span class="muted">${f.board.size}人制・${esc(f.board.tpl||'')}${f.id===cur?'・いま編集中':''}</span></span></button>`).join('')
+    :'<div class="empty">まだありません</div>';
+  dlgEdPick.showModal();
+}
+document.getElementById('epCancel').onclick=()=>dlgEdPick.close();
+document.getElementById('epNew').onclick=()=>{dlgEdPick.close();startNewFormation()};
+document.getElementById('epList').onclick=ev=>{
+  const btn=ev.target.closest('[data-id]');if(!btn)return;dlgEdPick.close();
+  const b=S.board;if(b.src&&b.src.type==='formation'&&b.src.id===btn.dataset.id)return; // いま編集中のもの
+  openOnBoard('formation',btn.dataset.id);
+};
 
 // 保存
 const dlgSave=document.getElementById('dlgSave');
 document.getElementById('saveBtn').onclick=()=>{
   const ov=document.getElementById('svOverwrite');ov.hidden=!S.board.src;
   if(S.board.src) ov.textContent=S.board.src.type==='formation'?'このフォーメーションに上書き保存':'この試合に上書き保存';
+  const draftF=!S.board.src&&S.board.draft==='formation';
+  document.getElementById('svForm').textContent=draftF?'フォーメーションとして保存（名前を付ける）':'フォーメーションとして保存（新規）';
+  document.getElementById('svForm').classList.toggle('pri',draftF);
   dlgSave.showModal();
 };
 document.getElementById('svCancel').onclick=()=>dlgSave.close();
@@ -1258,31 +1381,32 @@ document.getElementById('svOverwrite').onclick=async()=>{
   const src=S.board.src;dlgSave.close();if(!src)return;
   const list=src.type==='formation'?S.formations:S.matches, store=src.type==='formation'?'formations':'matches';
   const it=list.find(x=>x.id===src.id);if(!it)return;
-  it.board=boardSnapshot();it.updatedAt=now();await put(store,it);toast('上書き保存しました');renderAllLists();
+  it.board=boardSnapshot();it.updatedAt=now();await put(store,it);toast('上書き保存しました');renderAllLists();updateEditStatus();
 };
 document.getElementById('svForm').onclick=()=>{dlgSave.close();openFormDlg(null)};
 document.getElementById('svMatch').onclick=()=>{dlgSave.close();openMatchDlg(null)};
 document.getElementById('newMatchBtn').onclick=()=>openMatchDlg(null,true);
 
 // フォーメーションのダイアログ
-const dlgForm=document.getElementById('dlgForm');let editingForm=null;
-function openFormDlg(f){
-  editingForm=f;
+const dlgForm=document.getElementById('dlgForm');let editingForm=null,formAfterSave=null;
+function openFormDlg(f,afterSave){
+  editingForm=f;formAfterSave=afterSave||null; // afterSave: 保存できたら続けてやること（切り替えの確認から来たとき）
   document.getElementById('dlgFormTitle').textContent=f?'フォーメーションの名前・メモ':'フォーメーションとして保存';
   document.getElementById('fmName').value=f?f.name:`${S.board.tpl||''}`;
   document.getElementById('fmMemo').value=f?(f.memo||''):'';
   dlgForm.showModal();
 }
-document.getElementById('fmCancel').onclick=()=>dlgForm.close();
+document.getElementById('fmCancel').onclick=()=>{formAfterSave=null;dlgForm.close()};
 document.getElementById('fmOk').onclick=async()=>{
   const name=document.getElementById('fmName').value.trim();if(!name){toast('名前を入れてください');return}
   const memo=document.getElementById('fmMemo').value;
   if(editingForm){Object.assign(editingForm,{name,memo,updatedAt:now()});await put('formations',editingForm)}
   else{
     const f={id:uid('f'),schema:SCHEMA,name,memo,board:boardSnapshot(),createdAt:now(),updatedAt:now()};
-    S.formations.push(f);await put('formations',f);S.board.src={type:'formation',id:f.id};persistBoard();
+    S.formations.push(f);await put('formations',f);S.board.src={type:'formation',id:f.id};delete S.board.draft;delete S.board._clean;persistBoard();
   }
   dlgForm.close();toast('保存しました');renderAllLists();renderBoard();
+  const n=formAfterSave;formAfterSave=null;if(n)n();
 };
 
 // 試合のダイアログ
@@ -1332,7 +1456,7 @@ document.getElementById('mtOk').onclick=async()=>{
     if(matchFromTab){
       const fid=document.getElementById('mtBase').value, f=fid&&S.formations.find(x=>x.id===fid);
       if(f){
-        if(!S.board.src && !confirm('いまのボードは保存していません。フォーメーションから始めると、いまのボードの変更は消えます（保存済みのデータは変わりません）。'))return;
+        if(isDirty() && !confirm('いまのボードは保存していません。フォーメーションから始めると、いまのボードの変更は消えます（保存済みのデータは変わりません）。'))return;
         base=Object.assign(newBoard(f.board.size||11),clone(f.board));delete base.src;if(!base.arrows)base.arrows=[];
       }
     }
@@ -1349,13 +1473,17 @@ document.getElementById('mtOk').onclick=async()=>{
   if(matchFromTab){matchFromTab=false;openRecord(S.board.src.id)}else if(S.page==='record')renderRecord();else renderBoard();
 };
 
-function openOnBoard(type,id){
+function openOnBoard(type,id,after){
   const it=(type==='formation'?S.formations:S.matches).find(x=>x.id===id);if(!it)return;
-  const dirty=!S.board.src;
-  if(dirty && !confirm('ボードに読み込みます。いまのボードで保存していない変更は消えます（保存済みのデータは変わりません）。'))return;
-  S.board=Object.assign(newBoard(it.board.size||11),clone(it.board),{src:{type,id}});
-  if(!S.board.arrows)S.board.arrows=[];
-  S.selected=null;S.selOpp=null;S.viewAt=null;persistBoard();showPage('board');
+  const label=type==='formation'?`フォーメーション「${it.name}」`:`試合 ${it.date} vs ${it.opponent||'—'} の先発`;
+  // 同じものを開いているなら読み直さない（保存していない変更を消さない）
+  if(S.board.src&&S.board.src.type===type&&S.board.src.id===id){showPage('board');after&&after();return}
+  confirmSwitch(()=>{
+    S.board=Object.assign(newBoard(it.board.size||11),clone(it.board),{src:{type,id}});
+    if(!S.board.arrows)S.board.arrows=[];
+    S.selected=null;S.selOpp=null;S.viewAt=null;persistBoard();showPage('board');
+    after&&after();
+  },label);
 }
 
 // ---------- フォーメーションを送る・受け取る ----------
@@ -1568,8 +1696,7 @@ document.getElementById('evList').onclick=async ev=>{
   const b=ev.target.closest('button');if(!b)return;const e=(evMatch.events||[]).find(x=>x.id===b.dataset.id);if(!e)return;
   if(b.dataset.act==='view'){
     const m=evMatch;dlgEvents.close();renderMatches();
-    if(!(S.board.src&&S.board.src.type==='match'&&S.board.src.id===m.id)) openOnBoard('match',m.id);
-    if(S.board.src&&S.board.src.id===m.id){S.viewAt=e.id;S.selected=null;showPage('board')}
+    openOnBoard('match',m.id,()=>{S.viewAt=e.id;S.selected=null;showPage('board')});
     return;
   }
   if(b.dataset.act==='edit'){
