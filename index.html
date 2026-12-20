@@ -63,6 +63,14 @@ label.chk{display:inline-flex;align-items:center;gap:4px}
 .seg button.on{background:var(--accent);color:var(--accent-ink)}
 .muted{color:var(--sub);font-size:13px}
 .title-line{font-weight:bold;font-size:14px;margin-bottom:6px}
+.help h2{font-size:18px;margin:0 0 10px}
+.help p,.help li{font-size:14px;line-height:1.65}
+.help ol,.help ul{padding-left:1.3em;margin:6px 0}
+.help details>summary{font-weight:bold;font-size:15px;cursor:pointer;padding:2px 0}
+.help details[open]>summary{margin-bottom:6px}
+.help .warn{border-color:var(--accent);font-size:14px;line-height:1.65}
+.help .url{word-break:break-all;font-weight:bold}
+.help-tbl th,.help-tbl td{font-size:13px;vertical-align:top;line-height:1.5}
 #pitchWrap,#tacWrap{position:relative;max-width:520px;margin:0 auto}
 /* ピッチの上は指で駒を動かすのでスクロールしない。スマホでは右に余白を空け、そこを指でなぞってスクロールする */
 @media (max-width:600px){#pitchWrap,#tacWrap{margin:0 48px 0 0}}
@@ -319,6 +327,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <!-- 設定 -->
 <section class="page" id="p-settings">
+  <button class="pri" id="helpBtn" style="width:100%;margin-bottom:12px;padding:12px;font-size:16px">📖 使い方・共有のしかた</button>
   <div class="card">
     <div class="title-line">チーム</div>
     <div class="row"><input type="text" id="teamName" class="grow" placeholder="チーム名"></div>
@@ -348,6 +357,85 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
       <button class="sm" id="checkUpdBtn">更新を確認</button>
     </div>
   </div>
+</section>
+
+<!-- 使い方・共有のしかた（v1.03.0） -->
+<section class="page help" id="p-help">
+  <button id="helpBack" style="margin-bottom:10px">← 設定に戻る</button>
+  <h2>📖 使い方・共有のしかた</h2>
+  <div class="card warn">
+    <b>まず知っておくこと</b><br>
+    データ（メンバー・フォーメーション・試合など）は、<b>この端末の中だけ</b>に保存されています。<br>
+    アプリの URL を送っても、<b>データは渡りません</b>。データを渡すときは、下の「送る」か「バックアップ」を使います。
+  </div>
+
+  <details class="card" open>
+    <summary>早見表（誰に・何を渡すか）</summary>
+    <table class="help-tbl">
+      <tr><th>やりたいこと</th><th>使うもの</th><th>相手（移し先）のデータ</th></tr>
+      <tr><td>ほかの人にアプリを使ってもらう</td><td>URL を送る</td><td>空の状態から始まる</td></tr>
+      <tr><td>コーチ仲間にフォーメーションを1つ渡す</td><td>フォーメーションの「送る」</td><td>1件<b>追加</b>（今あるものは消えない）</td></tr>
+      <tr><td>自分の別の端末・新しいスマホへ全部移す</td><td>バックアップ</td><td>「上書き」で読み込む</td></tr>
+      <tr><td>万一に備える</td><td>バックアップ</td><td>（書き出すだけ）</td></tr>
+    </table>
+    <p class="muted">メンバー表・試合・局面の解説だけを人に渡す方法はまだありません。全部渡してよい相手なら、バックアップのファイルを渡せます。</p>
+  </details>
+
+  <details class="card">
+    <summary>① アプリを使い始める・ほかの人に使ってもらう</summary>
+    <p>この URL を LINE などで送ります。</p>
+    <p class="url">https://matsumoto-txl.github.io/soccer-board/ <button class="sm" id="helpCopyUrl">コピー</button></p>
+    <p>開いたら、ホーム画面に追加するとアプリのように使えます。</p>
+    <ul>
+      <li><b>iPhone</b>: Safari で開く → 下の共有ボタン（□に↑）→「ホーム画面に追加」</li>
+      <li><b>Android</b>: Chrome で開く → 右上の︙ →「ホーム画面に追加」（または「アプリをインストール」）</li>
+    </ul>
+    <p class="muted">ブラウザで開いたときと、ホーム画面のアプリとでは、データの保存場所が別です。ふだんはホーム画面のアプリから開いてください。</p>
+  </details>
+
+  <details class="card">
+    <summary>② フォーメーションを1つ渡す</summary>
+    <p><b>送る人</b></p>
+    <ol>
+      <li>「フォーメーション」タブ → 渡したいものの「送る」</li>
+      <li>選手の背番号・名前も渡すなら「選手も入れる」はそのまま（外すと位置だけ）</li>
+      <li>「ファイルで送る」（LINE・メールなどを選ぶ）か、「コードをコピー」して LINE などに貼り付け</li>
+    </ol>
+    <p><b>受け取る人</b></p>
+    <ol>
+      <li>ファイルなら端末に保存しておく（コードならコピーしておく）</li>
+      <li>アプリの「フォーメーション」タブ →「📥 受け取ったフォーメーションを読み込む」</li>
+      <li>「ファイルを選ぶ」か、コードを貼り付けて「コードを読み込む」</li>
+    </ol>
+    <p class="muted">新しいフォーメーションとして1件足されます。今あるものは変わりません（同じ名前があれば「（受け取り）」が付きます）。背番号と名前が同じ選手がいれば、その駒に入ります。</p>
+  </details>
+
+  <details class="card">
+    <summary>③ 別の端末・機種変更でデータを移す</summary>
+    <ol>
+      <li><b>今の端末</b>: 「設定」→「バックアップ」→「書き出す（JSON）」。ファイルを新しい端末に送る（LINE の自分あて・メール・Google ドライブなど）</li>
+      <li><b>新しい端末</b>: ①の手順でアプリをホーム画面に追加して開く</li>
+      <li>「設定」→「バックアップ」→「読み込む」→ ファイルを選ぶ →「上書き」</li>
+    </ol>
+    <p><b>チームが複数あるとき</b>: バックアップはチームごとです。今の端末で、チームを切り替えながら1つずつ書き出します。新しい端末では、同じチームを追加して切り替えてから、そのチームのファイルを読み込みます。</p>
+    <p class="muted">「上書き」は、チーム名・ユニフォームも含めて移します（バックアップに無いデータは残ります）。「別IDで追加」は今のデータを残して足しますが、同じものが2つになることがあり、チーム名・ユニフォームは移りません。</p>
+  </details>
+
+  <details class="card">
+    <summary>④ 万一に備えるバックアップ</summary>
+    <p>スマホの故障・機種変更・ブラウザのデータ削除でデータが消えることがあります。ときどき「設定」→「バックアップ」→「書き出す（JSON）」で保存してください。しばらく書き出していないと、画面の上でお知らせします。</p>
+    <p>アプリの更新のお知らせ（「新しいバージョンがあります」）が出たときも、先に「バックアップを書き出す」を押してから「更新する」を押すと安心です。</p>
+  </details>
+
+  <details class="card">
+    <summary>⑤ 困ったとき</summary>
+    <ul>
+      <li><b>開いたらデータが無い</b>: ブラウザで開いていないか確かめてください。ホーム画面のアプリから開くと出ます。</li>
+      <li><b>受け取ったフォーメーションが読み込めない</b>: コードが途中で切れていることがあります。もう一度コピーしてもらうか、ファイルで送ってもらってください。</li>
+      <li><b>「これはバックアップのファイルです」と出た</b>: 「設定」→「バックアップ」→「読み込む」から読み込んでください。</li>
+      <li><b>リンクを押しても受け取れない</b>: 受け取りは、アプリの中の「受け取ったフォーメーションを読み込む」から行います。</li>
+    </ul>
+  </details>
 </section>
 </main>
 
@@ -572,7 +660,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <script>
 'use strict';
-const APP_VERSION='1.02.0';
+const APP_VERSION='1.03.0';
 const SCHEMA=1;
 const W=68, H=105; // ピッチ（m）
 const R=3.1;        // 駒の半径
@@ -3098,7 +3186,7 @@ tsvg.addEventListener('pointerup',tEnd);tsvg.addEventListener('pointercancel',tE
 // ---------- 画面切替 ----------
 function showPage(p){
   S.page=p;
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.page===(p==='record'?'matches':p)));
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.page===(p==='record'?'matches':p==='help'?'settings':p)));
   document.querySelectorAll('section.page').forEach(s=>s.classList.toggle('on',s.id==='p-'+p));
   if(p==='board')renderBoard();
   if(p==='tactics')renderTactics();
@@ -3106,6 +3194,13 @@ function showPage(p){
   window.scrollTo(0,0);
 }
 document.querySelector('nav').onclick=ev=>{const p=ev.target.dataset.page;if(p)showPage(p)};
+// 使い方・共有のしかた（v1.03.0）
+document.getElementById('helpBtn').onclick=()=>showPage('help');
+document.getElementById('helpBack').onclick=()=>showPage('settings');
+document.getElementById('helpCopyUrl').onclick=async()=>{
+  const u='https://matsumoto-txl.github.io/soccer-board/';
+  try{await navigator.clipboard.writeText(u);toast('URL をコピーしました')}catch(e){prompt('長押しでコピーしてください',u)}
+};
 function renderAllLists(){renderFormations();renderMatches()}
 function renderAll(){renderBoard();renderAllLists();renderPlayers();renderOpponents();renderSettings();if(S.page==='tactics')renderTactics();else renderSceneList()}
 
