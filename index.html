@@ -348,7 +348,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
     <p class="muted" id="lastBackup" style="margin:8px 0 0"></p>
   </div>
   <div class="card">
-    <div class="title-line">ゴミ箱</div>
+    <div class="row" style="justify-content:space-between"><div class="title-line" style="margin:0">ゴミ箱</div><button class="sm danger" id="trashEmptyBtn" hidden>ゴミ箱を空にする</button></div>
     <div id="trashList"></div>
   </div>
   <div class="card">
@@ -425,6 +425,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
     <summary>④ 万一に備えるバックアップ</summary>
     <p>スマホの故障・機種変更・ブラウザのデータ削除でデータが消えることがあります。ときどき「設定」→「バックアップ」→「書き出す（JSON）」で保存してください。しばらく書き出していないと、画面の上でお知らせします。</p>
     <p>アプリの更新のお知らせ（「新しいバージョンがあります」）が出たときも、先に「バックアップを書き出す」を押してから「更新する」を押すと安心です。</p>
+    <p>消したものは「設定」→「ゴミ箱」から戻せます。ゴミ箱の「完全に削除」「ゴミ箱を空にする」で消したものは戻せないので、先にバックアップを書き出してください（確認の画面からも書き出せます）。</p>
   </details>
 
   <details class="card">
@@ -645,6 +646,17 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
   <div class="btns"><button id="plCancel">キャンセル</button><button class="pri" id="plOk">保存</button></div>
 </dialog>
 
+<dialog id="dlgPurge">
+  <h3 id="pgTitle">完全に削除</h3>
+  <p id="pgMsg" style="font-size:14px"></p>
+  <p class="muted">メンバー・相手チームは、過去の試合・フォーメーション・局面で使われていれば、そこに名前と背番号が出るように最小限の記録だけ残します（ゴミ箱には出なくなります）。消す前にバックアップを書き出しておくと、あとから読み込んで戻せます。</p>
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <button class="pri" id="pgBackup">バックアップを書き出してから削除</button>
+    <button class="danger" id="pgOk">削除する</button>
+    <button id="pgCancel">やめる</button>
+  </div>
+</dialog>
+
 <dialog id="dlgImport">
   <h3>バックアップの読み込み</h3>
   <p id="impSummary" style="font-size:14px"></p>
@@ -660,7 +672,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <script>
 'use strict';
-const APP_VERSION='1.03.0';
+const APP_VERSION='1.04.0';
 const SCHEMA=1;
 const W=68, H=105; // ピッチ（m）
 const R=3.1;        // 駒の半径
@@ -2743,18 +2755,73 @@ document.getElementById('kitRows').addEventListener('click',ev=>{
   if(ev.target.id==='kitReset'){if(!confirm('ユニフォームを初期の色に戻しますか？'))return;S.settings.kits=clone(DEFAULT_KITS);saveSettings();renderKits()}
 });
 document.getElementById('kitRows').addEventListener('change',ev=>{const t=ev.target;if(t.type==='color'&&t.dataset.kit)setKit(t.dataset.kit,t.dataset.f,t.value)});
+// ゴミ箱に出すもの。purgedAt（完全に削除したが、過去の記録が名前を引くために残した最小限の記録）は出さない
+function trashItems(){
+  const inT=x=>x.deletedAt&&!x.purgedAt;
+  return [...S.players.filter(inT).map(x=>({t:'players',l:'メンバー',n:`${x.number??''} ${x.name||''}`,x})),
+    ...S.formations.filter(inT).map(x=>({t:'formations',l:'フォーメーション',n:x.name,x})),
+    ...S.matches.filter(inT).map(x=>({t:'matches',l:'試合',n:`${x.date} vs ${x.opponent||'—'}`,x})),
+    ...S.opponents.filter(inT).map(x=>({t:'opponents',l:'相手チーム',n:x.name,x})),
+    ...S.scenes.filter(inT).map(x=>({t:'scenes',l:'局面の解説',n:x.name,x}))];
+}
 function renderTrash(){
-  const items=[...S.players.filter(x=>x.deletedAt).map(x=>({t:'players',l:'メンバー',n:`${x.number??''} ${x.name||''}`,x})),
-    ...S.formations.filter(x=>x.deletedAt).map(x=>({t:'formations',l:'フォーメーション',n:x.name,x})),
-    ...S.matches.filter(x=>x.deletedAt).map(x=>({t:'matches',l:'試合',n:`${x.date} vs ${x.opponent||'—'}`,x})),
-    ...S.opponents.filter(x=>x.deletedAt).map(x=>({t:'opponents',l:'相手チーム',n:x.name,x})),
-    ...S.scenes.filter(x=>x.deletedAt).map(x=>({t:'scenes',l:'局面の解説',n:x.name,x}))];
-  document.getElementById('trashList').innerHTML=items.length?items.map(i=>`<div class="list-item"><div class="main"><b>${esc(i.n)}</b><span class="muted">${i.l}・${i.x.deletedAt.slice(0,10)} 削除</span></div><button class="sm" data-t="${i.t}" data-id="${i.x.id}">戻す</button></div>`).join(''):'<div class="empty">空です</div>';
+  const items=trashItems();
+  document.getElementById('trashEmptyBtn').hidden=!items.length;
+  document.getElementById('trashList').innerHTML=items.length?items.map(i=>`<div class="list-item"><div class="main"><b>${esc(i.n)}</b><span class="muted">${i.l}・${i.x.deletedAt.slice(0,10)} 削除</span></div><button class="sm" data-act="restore" data-t="${i.t}" data-id="${i.x.id}">戻す</button><button class="sm danger" data-act="purge" data-t="${i.t}" data-id="${i.x.id}">完全に削除</button></div>`).join(''):'<div class="empty">空です</div>';
 }
 document.getElementById('trashList').onclick=async ev=>{
   const b=ev.target.closest('button');if(!b)return;const it=S[b.dataset.t].find(x=>x.id===b.dataset.id);if(!it)return;
+  if(b.dataset.act==='purge'){const i=trashItems().find(x=>x.x===it);if(i)askPurge([i]);return}
   delete it.deletedAt;it.updatedAt=now();await put(b.dataset.t,it);toast('戻しました');renderAll();
 };
+document.getElementById('trashEmptyBtn').onclick=()=>{const items=trashItems();if(items.length)askPurge(items)};
+
+// ---------- 完全に削除（v1.04.0） ----------
+function delRec(store,id){return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
+// 選手・相手チームの ID を、ゴミ箱に無い記録（フォーメーション・試合・局面・作業中のボード）が使っているか
+function isReferenced(id,skip){
+  const key=JSON.stringify(id);
+  const recs=[...S.formations,...S.matches,...S.scenes].filter(x=>!skip.has(x));
+  return recs.some(x=>JSON.stringify(x).includes(key))||JSON.stringify(S.board||{}).includes(key);
+}
+let purgeQueue=null;
+const dlgPurge=document.getElementById('dlgPurge');
+function askPurge(items){
+  purgeQueue=items;
+  const one=items.length===1;
+  document.getElementById('pgTitle').textContent=one?'完全に削除':'ゴミ箱を空にする';
+  document.getElementById('pgMsg').textContent=one?`${items[0].l}「${items[0].n}」を完全に削除します。ゴミ箱から戻せなくなります。`:`ゴミ箱の ${items.length} 件を完全に削除します。ゴミ箱から戻せなくなります。`;
+  dlgPurge.showModal();
+}
+async function doPurge(){
+  const items=purgeQueue;purgeQueue=null;if(!items)return;
+  // フォーメーション・試合・局面を先に消す（消すものからの参照で、選手・相手チームが残らないように）
+  const order={formations:0,matches:0,scenes:0,players:1,opponents:1};
+  items.sort((a,b)=>order[a.t]-order[b.t]);
+  const gone=new Set(items.filter(i=>order[i.t]===0).map(i=>i.x));
+  let kept=0;
+  for(const i of items){
+    const x=i.x;
+    if(i.t==='players'||i.t==='opponents'){
+      if(isReferenced(x.id,gone)){
+        // 過去の試合などが名前を引くので、名前・背番号・色などだけ残して、ゴミ箱からは消す
+        const q=i.t==='players'?{id:x.id,number:x.number??null,name:x.name||'',pos:x.pos||''}:clone(x);
+        Object.assign(q,{deletedAt:x.deletedAt,purgedAt:now(),updatedAt:now()});
+        await put(i.t,q);kept++;
+      }else await delRec(i.t,x.id);
+    }else{
+      await delRec(i.t,x.id);
+      // 作業中のボードがそのフォーメーション・試合を編集していたら、ボードの中身は残して保存先を外す（ゴミ箱へ移したときの renderBoard と同じ扱い）
+      const src=S.board&&S.board.src;
+      if(src&&src.id===x.id){S.board.src=null;await setMeta('workBoard',S.board)}
+    }
+  }
+  await loadAll();renderAll();
+  toast(`完全に削除しました（${items.length}件）`);
+}
+document.getElementById('pgCancel').onclick=()=>{purgeQueue=null;dlgPurge.close()};
+document.getElementById('pgOk').onclick=()=>{dlgPurge.close();doPurge()};
+document.getElementById('pgBackup').onclick=async()=>{dlgPurge.close();await exportBackup();doPurge()};
 
 // ---------- バックアップ ----------
 async function exportBackup(){
