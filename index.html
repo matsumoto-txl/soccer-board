@@ -197,6 +197,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
   </div>
   <div class="row">
     <button class="pri" id="saveBtn">保存…</button>
+    <button id="imgBtn">🖼 画像で共有</button>
     <button id="newBoardBtn">新しいボード</button>
   </div>
 </section>
@@ -356,6 +357,8 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
       <span class="muted">バージョン <span id="verLbl"></span></span>
       <button class="sm" id="checkUpdBtn">更新を確認</button>
     </div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="noStatChk"> 利用状況（アプリを開いた回数）を送らない</label>
+    <p class="muted" style="margin:4px 0 0">改善のため、アプリを開いた回数とおおよその人数だけを数えています。選手・試合などのデータは送りません。</p>
   </div>
 </section>
 
@@ -429,7 +432,17 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
   </details>
 
   <details class="card">
-    <summary>⑤ 困ったとき</summary>
+    <summary>⑤ スタメン・作戦図を画像で送る</summary>
+    <ol>
+      <li>「ボード」で選手を並べる（試合やフォーメーションを開いてもよい）</li>
+      <li>ピッチの下の「🖼 画像で共有」を押す</li>
+      <li>LINE などを選んで送る（選べない端末では画像として保存されるので、それを送る）</li>
+    </ol>
+    <p class="muted">画像には、チーム名・試合の日付と相手（またはフォーメーションの名前）・人数と並びが入ります。受け取った人はアプリが無くても見られます。データは渡りません。</p>
+  </details>
+
+  <details class="card">
+    <summary>⑥ 困ったとき</summary>
     <ul>
       <li><b>開いたらデータが無い</b>: ブラウザで開いていないか確かめてください。ホーム画面のアプリから開くと出ます。</li>
       <li><b>受け取ったフォーメーションが読み込めない</b>: コードが途中で切れていることがあります。もう一度コピーしてもらうか、ファイルで送ってもらってください。</li>
@@ -672,7 +685,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <script>
 'use strict';
-const APP_VERSION='1.04.0';
+const APP_VERSION='1.05.0';
 const SCHEMA=1;
 const W=68, H=105; // ピッチ（m）
 const R=3.1;        // 駒の半径
@@ -3271,6 +3284,68 @@ document.getElementById('helpCopyUrl').onclick=async()=>{
 function renderAllLists(){renderFormations();renderMatches()}
 function renderAll(){renderBoard();renderAllLists();renderPlayers();renderOpponents();renderSettings();if(S.page==='tactics')renderTactics();else renderSceneList()}
 
+// ---------- 画像で共有（v1.05.0） ----------
+// ボードの SVG を写して PNG にする。色の CSS 変数は実際の色に置き換え、選んでいる印は消す
+const IMG_FONT='"Hiragino Sans","Yu Gothic",YuGothic,"Noto Sans JP",system-ui,sans-serif';
+function boardCaption(){
+  const b=S.board,team=(document.getElementById('teamNameH').textContent||'').trim();let main='';
+  if(b.src&&b.src.type==='match'){const m=S.matches.find(x=>x.id===b.src.id);if(m)main=`${m.date}　vs ${m.opponent||'—'}${m.competition?'（'+m.competition+'）':''}`}
+  else if(b.src&&b.src.type==='formation'){const f=S.formations.find(x=>x.id===b.src.id);if(f)main=f.name}
+  return {team,main,sub:`${b.size}人制${b.tpl?'・'+b.tpl:''}`};
+}
+function fillFit(g,text,x,y,maxW,size,weight){let s=size;do{g.font=`${weight} ${s}px ${IMG_FONT}`;if(g.measureText(text).width<=maxW)break;s-=2}while(s>14);g.fillText(text,x,y)}
+async function boardImageBlob(){
+  const cs=getComputedStyle(document.documentElement),c=svg.cloneNode(true);
+  c.querySelectorAll('[stroke="#fde047"]').forEach(n=>n.remove());
+  [c,...c.querySelectorAll('*')].forEach(n=>{for(const a of [...n.attributes])if(a.value.includes('var(--'))n.setAttribute(a.name,a.value.replace(/var\((--[\w-]+)\)/g,(_,k)=>cs.getPropertyValue(k).trim()||'#000'))});
+  c.querySelectorAll('.piece text').forEach(t=>t.setAttribute('font-weight','bold'));
+  c.setAttribute('font-family',IMG_FONT);
+  const vb=svg.viewBox.baseVal,W0=1080,ph=Math.round(W0*vb.height/vb.width);
+  c.setAttribute('width',W0);c.setAttribute('height',ph);
+  const img=new Image();
+  await new Promise((ok,ng)=>{img.onload=ok;img.onerror=()=>ng(new Error('画像を作れませんでした'));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(c))});
+  const cap=boardCaption(),top=cap.main?160:118,foot=60;
+  const cv=document.createElement('canvas');cv.width=W0;cv.height=top+ph+foot;
+  const g=cv.getContext('2d');
+  g.fillStyle='#14532d';g.fillRect(0,0,cv.width,cv.height);
+  g.fillStyle='#fff';fillFit(g,cap.team||'戦術ボード',40,62,W0-80,46,'bold');
+  if(cap.main)fillFit(g,cap.main,40,112,W0-80,36,'bold');
+  g.fillStyle='#bbf7d0';fillFit(g,cap.sub,40,cap.main?146:100,W0-80,26,'normal');
+  g.drawImage(img,0,top,W0,ph);
+  g.fillStyle='#bbf7d0';fillFit(g,'戦術ボード　matsumoto-txl.github.io/soccer-board',40,top+ph+38,W0-80,22,'normal');
+  return await new Promise((ok,ng)=>cv.toBlob(b=>b?ok(b):ng(new Error('画像を作れませんでした')),'image/png'));
+}
+document.getElementById('imgBtn').onclick=async()=>{
+  let blob;
+  try{blob=await boardImageBlob()}catch(e){toast(e.message||'画像を作れませんでした');return}
+  const cap=boardCaption(),d=new Date(),ymd=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+  const fname=`board_${safeName(cap.main||cap.sub)}_${ymd}.png`;
+  try{
+    const file=new File([blob],fname,{type:'image/png'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:cap.main||cap.team||'戦術ボード'});return}
+  }catch(e){if(e&&e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  toast('画像を保存しました。LINE などで送ってください');
+};
+
+// ---------- 利用状況の計測（v1.05.0） ----------
+// アプリを開いた回数とおおよその人数だけを数える。端末内のデータ（選手・試合など）は送らない
+// キーが空のあいだは何もしない。設定の「利用状況を送らない」を選んだ端末も送らない
+const STAT={cf:'9bc85ef4e9e1485d84a339bca46b3507',gc:''}; // cf = Cloudflare Web Analytics のトークン／gc = GoatCounter のコード（どちらか一方）
+const noStat=()=>{try{return localStorage.getItem('sb-no-stat')==='1'}catch(e){return false}};
+function setupStat(){
+  if(noStat()||location.protocol==='file:'||/^(localhost|127\.|\[::1\])/.test(location.hostname))return;
+  const s=document.createElement('script');s.async=true;
+  if(STAT.cf){s.src='https://static.cloudflareinsights.com/beacon.min.js';s.setAttribute('data-cf-beacon',JSON.stringify({token:STAT.cf}))}
+  else if(STAT.gc){s.src='https://gc.zgo.at/count.js';s.setAttribute('data-goatcounter',`https://${STAT.gc}.goatcounter.com/count`)}
+  else return;
+  document.head.appendChild(s);
+}
+const noStatChk=document.getElementById('noStatChk');
+noStatChk.checked=noStat();
+noStatChk.onchange=()=>{try{localStorage.setItem('sb-no-stat',noStatChk.checked?'1':'0')}catch(e){}toast(noStatChk.checked?'次に開いたときから送りません':'次に開いたときから送ります')};
+
 // ---------- 更新（同意してから当てる） ----------
 let waitingSW=null;
 function showUpdate(sw){waitingSW=sw;document.getElementById('updateBanner').hidden=false}
@@ -3293,6 +3368,7 @@ async function setupSW(){
   renderAll();
   checkBackupNag();
   setupSW().catch(()=>{});
+  setupStat();
 })();
 </script>
 </body>
