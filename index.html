@@ -685,7 +685,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <script>
 'use strict';
-const APP_VERSION='1.05.0';
+const APP_VERSION='1.05.1';
 const SCHEMA=1;
 const W=68, H=105; // ピッチ（m）
 const R=3.1;        // 駒の半径
@@ -726,10 +726,45 @@ function openDB(name='soccer-board'){
     rq.onsuccess=()=>{const d=rq.result;d.onversionchange=()=>d.close();res(d)}; rq.onerror=()=>rej(rq.error);
   });
 }
-function tx(store,mode='readonly'){return db.transaction(store,mode).objectStore(store)}
-function all(store){return new Promise((res,rej)=>{const r=tx(store).getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
-function put(store,obj){return new Promise((res,rej)=>{const r=tx(store,'readwrite').put(obj);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
-async function getMeta(k,def){return new Promise(res=>{const r=tx('meta').get(k);r.onsuccess=()=>res(r.result?r.result.v:def);r.onerror=()=>res(def)})}
+// 端末の保存場所との接続は、アプリを裏に回したときなどに切れることがある（iPhone で起きやすい）。
+// 切れていたら開き直して1回だけやり直す（v1.05.1）。書き込みは、トランザクションが終わるまで「保存できた」としない
+const DB_WAIT=6000;
+let reopening=null;
+function reopenDB(){
+  if(!reopening) reopening=(async()=>{
+    const old=db, name=old.name;
+    const d=await Promise.race([openDB(name),new Promise((_,rej)=>setTimeout(()=>rej(new Error('保存場所を開けませんでした')),DB_WAIT))]);
+    db=d;if(mainDb===old)mainDb=d;
+    try{old.close()}catch(e){}
+  })().finally(()=>{reopening=null});
+  return reopening;
+}
+function once(store,mode,fn){return new Promise((res,rej)=>{
+  const t=db.transaction(store,mode), r=fn(t.objectStore(store));
+  const tm=setTimeout(()=>{rej(new Error('保存場所から応答がありません'));try{t.abort()}catch(e){}},DB_WAIT);
+  t.oncomplete=()=>{clearTimeout(tm);res(r.result)};
+  t.onabort=t.onerror=()=>{clearTimeout(tm);rej(t.error||r.error||new Error('保存できませんでした'))};
+})}
+async function run(store,mode,fn){
+  try{return await once(store,mode,fn)}
+  catch(e){
+    if(e&&(e.name==='QuotaExceededError'||e.name==='DataCloneError')) throw e; // 開き直しても直らないもの
+    await reopenDB();return await once(store,mode,fn);
+  }
+}
+function saveFailed(store,e){
+  console.error('保存できませんでした',store,e);
+  const why=e&&e.name==='QuotaExceededError'?'端末の空き容量が足りないようです。':'';
+  if(store==='meta'){toast('いまの変更を端末に保存できませんでした。'+why);return}
+  alert(`端末に保存できませんでした。${why}\nアプリを閉じる前に、設定画面の「バックアップ」から書き出してください（いま画面にある内容が入ります）。そのあとアプリを開き直して、もう一度お試しください。`);
+}
+function all(store){return run(store,'readonly',o=>o.getAll())}
+async function put(store,obj){try{await run(store,'readwrite',o=>o.put(obj))}catch(e){saveFailed(store,e);throw e}}
+// 新しい記録は、端末に書けてから一覧に足す（書けなかったものが一覧にだけ残らないように）
+async function addNew(store,obj){await put(store,obj);S[store].push(obj)}
+// 今ある記録の書きかえ。書けなかったら元の中身のままにする
+async function update(store,obj,data){await put(store,Object.assign({},obj,data));Object.assign(obj,data)}
+async function getMeta(k,def){try{const r=await run('meta','readonly',o=>o.get(k));return r?r.v:def}catch(e){return def}}
 function setMeta(k,v){return put('meta',{k,v})}
 const uid=p=>p+'_'+Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 const now=()=>new Date().toISOString();
@@ -1449,7 +1484,7 @@ document.getElementById('gdDiscard').onclick=()=>{const n=guardNext;guardNext=nu
 document.getElementById('gdSave').onclick=async()=>{
   const n=guardNext;guardNext=null;dlgGuard.close();
   const src=S.board.src, f=src&&src.type==='formation'&&S.formations.find(x=>x.id===src.id);
-  if(f){f.board=boardSnapshot();f.updatedAt=now();await put('formations',f);toast('上書き保存しました');renderAllLists();n&&n()}
+  if(f){await update('formations',f,{board:boardSnapshot(),updatedAt:now()});toast('上書き保存しました');renderAllLists();n&&n()}
   else openFormDlg(null,n); // 名前を付けて保存できたら切り替える（キャンセルなら切り替えない）
 };
 function startNewFormation(){
@@ -1494,7 +1529,7 @@ document.getElementById('svOverwrite').onclick=async()=>{
   const src=S.board.src;dlgSave.close();if(!src)return;
   const list=src.type==='formation'?S.formations:S.matches, store=src.type==='formation'?'formations':'matches';
   const it=list.find(x=>x.id===src.id);if(!it)return;
-  it.board=boardSnapshot();it.updatedAt=now();await put(store,it);toast('上書き保存しました');renderAllLists();updateEditStatus();
+  await update(store,it,{board:boardSnapshot(),updatedAt:now()});toast('上書き保存しました');renderAllLists();updateEditStatus();
 };
 document.getElementById('svForm').onclick=()=>{dlgSave.close();openFormDlg(null)};
 document.getElementById('svMatch').onclick=()=>{dlgSave.close();openMatchDlg(null)};
@@ -1511,12 +1546,15 @@ function openFormDlg(f,afterSave){
 }
 document.getElementById('fmCancel').onclick=()=>{formAfterSave=null;dlgForm.close()};
 document.getElementById('fmOk').onclick=async()=>{
+  const ok=document.getElementById('fmOk');if(ok.disabled)return;ok.disabled=true;try{await saveForm()}finally{ok.disabled=false} // 続けて押しても二重に保存しない
+};
+async function saveForm(){
   const name=document.getElementById('fmName').value.trim();if(!name){toast('名前を入れてください');return}
   const memo=document.getElementById('fmMemo').value;
-  if(editingForm){Object.assign(editingForm,{name,memo,updatedAt:now()});await put('formations',editingForm)}
+  if(editingForm){await update('formations',editingForm,{name,memo,updatedAt:now()})}
   else{
     const f={id:uid('f'),schema:SCHEMA,name,memo,board:boardSnapshot(),createdAt:now(),updatedAt:now()};
-    S.formations.push(f);await put('formations',f);S.board.src={type:'formation',id:f.id};delete S.board.draft;delete S.board._clean;persistBoard();
+    await addNew('formations',f);S.board.src={type:'formation',id:f.id};delete S.board.draft;delete S.board._clean;persistBoard();
   }
   dlgForm.close();toast('保存しました');renderAllLists();renderBoard();
   const n=formAfterSave;formAfterSave=null;if(n)n();
@@ -1577,7 +1615,7 @@ document.getElementById('mtOk').onclick=async()=>{
     const bb=base||boardSnapshot();
     const squad=Array.isArray(bb.squad)?[...new Set([...bb.squad,...bb.pieces.map(p=>p.playerId).filter(Boolean)])].filter(id=>{const p=playerById(id);return p&&!p.deletedAt}):activePlayers().map(p=>p.id);
     const m=Object.assign({id:uid('m'),schema:SCHEMA,board:bb,squad,createdAt:now()},data);
-    S.matches.push(m);await put('matches',m);
+    await addNew('matches',m);
     if(base) S.board=Object.assign(clone(base),{src:{type:'match',id:m.id}}); // 試合の記録とは別の写しにする
     else S.board.src={type:'match',id:m.id};
     S.selected=null;S.selOpp=null;S.viewAt=null;persistBoard();
@@ -1659,7 +1697,7 @@ async function importFormText(text){
   const used=n=>S.formations.some(f=>!f.deletedAt&&f.name===n);
   if(used(name)){const base=name;name=base+'（受け取り）';for(let k=2;used(name);k++)name=`${base}（受け取り${k}）`}
   const f={id:uid('f'),schema:SCHEMA,name,memo:d.memo||'',board:b,createdAt:now(),updatedAt:now()};
-  S.formations.push(f);await put('formations',f);dlgRecv.close();renderFormations();
+  await addNew('formations',f);dlgRecv.close();renderFormations();
   alert(`「${name}」を追加しました。`+(d.players&&d.players.length?`\n選手: ${hit}人を入れました`+(miss.length?`。背番号と名前が同じ選手がいない ${miss.length}人（${miss.slice(0,6).join('、')}${miss.length>6?' ほか':''}）は空いた駒にしています。`:'。'):'\n（選手は入っていません。駒は空いた状態です）'));
 }
 
@@ -2664,8 +2702,8 @@ document.getElementById('plOk').onclick=async()=>{
   const dup=S.players.find(p=>!p.deletedAt&&p.active!==false&&number!=null&&p.number===number&&p!==editingPlayer);
   if(dup&&!confirm(`背番号 ${number} は ${dup.name} と重なっています。このまま保存しますか？`))return;
   const data={number,name,grade:document.getElementById('plGrade').value,pos:document.getElementById('plPos').value,updatedAt:now()};
-  if(editingPlayer){Object.assign(editingPlayer,data);await put('players',editingPlayer)}
-  else{const p=Object.assign({id:uid('p'),schema:SCHEMA,active:true,createdAt:now()},data);S.players.push(p);await put('players',p)}
+  if(editingPlayer){await update('players',editingPlayer,data)}
+  else{const p=Object.assign({id:uid('p'),schema:SCHEMA,active:true,createdAt:now()},data);await addNew('players',p)}
   dlgPlayer.close();renderAll();
 };
 document.getElementById('playerRows').onclick=async ev=>{
@@ -2715,8 +2753,8 @@ document.getElementById('opOk').onclick=async()=>{
   const numbers=parseNums(document.getElementById('opNums').value);
   const data={name,color:document.getElementById('opColor').value,numbers,updatedAt:now()};
   let saved=editingOpp;
-  if(editingOpp){Object.assign(editingOpp,data);await put('opponents',editingOpp)}
-  else{saved=Object.assign({id:uid('o'),schema:SCHEMA,createdAt:now()},data);S.opponents.push(saved);await put('opponents',saved)}
+  if(editingOpp){await update('opponents',editingOpp,data)}
+  else{saved=Object.assign({id:uid('o'),schema:SCHEMA,createdAt:now()},data);await addNew('opponents',saved)}
   if(oppLinkMatch){const m=oppLinkMatch;m.oppTeamId=saved.id;if(!m.opponent)m.opponent=saved.name;m.updatedAt=now();await put('matches',m)}
   oppLinkMatch=null;dlgOpp.close();toast('保存しました');renderAll();if(S.page==='record')renderRecord();
 };
@@ -2790,7 +2828,7 @@ document.getElementById('trashList').onclick=async ev=>{
 document.getElementById('trashEmptyBtn').onclick=()=>{const items=trashItems();if(items.length)askPurge(items)};
 
 // ---------- 完全に削除（v1.04.0） ----------
-function delRec(store,id){return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
+function delRec(store,id){return run(store,'readwrite',o=>o.delete(id))}
 // 選手・相手チームの ID を、ゴミ箱に無い記録（フォーメーション・試合・局面・作業中のボード）が使っているか
 function isReferenced(id,skip){
   const key=JSON.stringify(id);
@@ -2936,7 +2974,7 @@ function renderSceneList(){
 document.getElementById('sceneList').onclick=async ev=>{
   const b=ev.target.closest('button');if(!b)return;const sc=S.scenes.find(x=>x.id===b.dataset.id);if(!sc)return;
   if(b.dataset.act==='open') openScene(sc);
-  if(b.dataset.act==='copy'){const c=Object.assign(clone(sc),{id:uid('s'),name:sc.name+'（コピー）',createdAt:now(),updatedAt:now()});S.scenes.push(c);await put('scenes',c);renderSceneList()}
+  if(b.dataset.act==='copy'){const c=Object.assign(clone(sc),{id:uid('s'),name:sc.name+'（コピー）',createdAt:now(),updatedAt:now()});await addNew('scenes',c);renderSceneList()}
   if(b.dataset.act==='del'){if(!confirm(`「${sc.name}」をゴミ箱へ移します（設定画面のゴミ箱から戻せます）。`))return;sc.deletedAt=now();await put('scenes',sc);renderSceneList()}
 };
 // 新しい局面
@@ -2967,7 +3005,7 @@ document.getElementById('scOk').onclick=async()=>{
   else if(/^def/.test(z)){sh(fr.opp,15,35,(q,i)=>i===0);fr.ball={x:z==='defR'?52:z==='defL'?16:34,y:80}}
   else if(z==='mid'){fr.ball={x:34,y:52.5}}
   const sc={id:uid('s'),schema:SCHEMA,name,size:b.size,kit:b.kit||'home',label:'pos',dir:'up',ids:b.pieces.map(p=>p.playerId||null),frames:[fr],createdAt:now(),updatedAt:now()};
-  S.scenes.push(sc);await put('scenes',sc);dlgScene.close();openScene(sc);
+  await addNew('scenes',sc);dlgScene.close();openScene(sc);
 };
 function openScene(sc){T.scene=sc;T.fi=0;T.sel=null;T.tool='move';renderTactics()}
 document.getElementById('tacBack').onclick=()=>{T.scene=null;renderTactics()};
