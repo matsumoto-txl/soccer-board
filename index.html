@@ -360,6 +360,14 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
     <label class="chk" style="margin-top:10px"><input type="checkbox" id="noStatChk"> 利用状況（アプリを開いた回数）を送らない</label>
     <p class="muted" style="margin:4px 0 0">改善のため、アプリを開いた回数とおおよその人数だけを数えています。選手・試合などのデータは送りません。</p>
   </div>
+  <div class="card">
+    <details>
+      <summary style="cursor:pointer">保存の失敗の記録（<span id="errCount">なし</span>）</summary>
+      <p class="muted" style="margin:8px 0">端末への保存がうまくいかなかったときの時刻と理由です。原因を調べるときに使います。この端末の中だけに残り、自動では送りません。選手名などは入りません。</p>
+      <div class="row" id="errBtns" style="margin-bottom:8px" hidden><button class="sm pri" id="errCopy">記録をコピー</button><button class="sm danger" id="errClear">記録を消す</button></div>
+      <div id="errList"></div>
+    </details>
+  </div>
 </section>
 
 <!-- 使い方・共有のしかた（v1.03.0） -->
@@ -685,7 +693,7 @@ table.stat td:first-child,table.stat th:first-child{text-align:left}
 
 <script>
 'use strict';
-const APP_VERSION='1.05.1';
+const APP_VERSION='1.05.2';
 const SCHEMA=1;
 const W=68, H=105; // ピッチ（m）
 const R=3.1;        // 駒の半径
@@ -723,8 +731,31 @@ function openDB(name='soccer-board'){
       if(!d.objectStoreNames.contains('meta')) d.createObjectStore('meta',{keyPath:'k'});
     };
     rq.onblocked=()=>alert('戦術ボードがほかのタブでも開いています。ほかのタブを閉じてから、この画面を開き直してください（データは消えていません）。');
-    rq.onsuccess=()=>{const d=rq.result;d.onversionchange=()=>d.close();res(d)}; rq.onerror=()=>rej(rq.error);
+    rq.onsuccess=()=>{const d=rq.result;d.onversionchange=()=>d.close();d.onclose=()=>{dbClosedAt=Date.now()};res(d)}; rq.onerror=()=>rej(rq.error);
   });
+}
+// ---------- 保存の失敗の記録（v1.05.2） ----------
+// 保存場所（IndexedDB）が使えないときに残すものなので、localStorage に置く。選手名などの中身は入れない。どこにも送らない
+const ERR_KEY='sb-err-log', ERR_MAX=30, BOOT=Date.now();
+let hiddenAt=null, away=null, dbClosedAt=null; // away={back:戻った時刻, sec:裏にいた秒数}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden')hiddenAt=Date.now();
+  else if(hiddenAt){away={back:Date.now(),sec:Math.round((Date.now()-hiddenAt)/1000)};hiddenAt=null}
+});
+function errLog(){try{const a=JSON.parse(localStorage.getItem(ERR_KEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
+function logErr(store,mode,e,e2){
+  try{
+    const t=Date.now(), a=errLog(), last=a[a.length-1], s=x=>x?`${x.name||'Error'}: ${String(x.message||'').slice(0,160)}`:'';
+    const r={t,ver:APP_VERSION,store,mode,err:s(e),err2:s(e2),fixed:!e2,up:Math.round((t-BOOT)/1000),
+      hidden:document.visibilityState==='hidden',away:away?{sec:away.sec,ago:Math.round((t-away.back)/1000)}:null,
+      closed:dbClosedAt?Math.round((t-dbClosedAt)/1000):null,
+      app:matchMedia('(display-mode: standalone)').matches||navigator.standalone===true,ua:navigator.userAgent};
+    // 同じ失敗が続くときは1件にまとめて回数を数える（駒を動かすたびに増えないように）
+    if(last&&last.store===store&&last.err===r.err&&last.err2===r.err2&&t-(last.t2||last.t)<600000){last.n=(last.n||1)+1;last.t2=t}
+    else a.push(r);
+    localStorage.setItem(ERR_KEY,JSON.stringify(a.slice(-ERR_MAX)));
+    renderErrLog();
+  }catch(x){}
 }
 // 端末の保存場所との接続は、アプリを裏に回したときなどに切れることがある（iPhone で起きやすい）。
 // 切れていたら開き直して1回だけやり直す（v1.05.1）。書き込みは、トランザクションが終わるまで「保存できた」としない
@@ -748,8 +779,9 @@ function once(store,mode,fn){return new Promise((res,rej)=>{
 async function run(store,mode,fn){
   try{return await once(store,mode,fn)}
   catch(e){
-    if(e&&(e.name==='QuotaExceededError'||e.name==='DataCloneError')) throw e; // 開き直しても直らないもの
-    await reopenDB();return await once(store,mode,fn);
+    if(e&&(e.name==='QuotaExceededError'||e.name==='DataCloneError')){logErr(store,mode,e,e);throw e} // 開き直しても直らないもの
+    let r;try{await reopenDB();r=await once(store,mode,fn)}catch(e2){logErr(store,mode,e,e2);throw e2}
+    logErr(store,mode,e,null);return r;
   }
 }
 function saveFailed(store,e){
@@ -3366,6 +3398,33 @@ document.getElementById('imgBtn').onclick=async()=>{
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
   toast('画像を保存しました。LINE などで送ってください');
 };
+
+// 保存の失敗の記録を設定画面に出す（v1.05.2）
+const ERR_STORE={players:'メンバー',formations:'フォーメーション',matches:'試合',opponents:'相手チーム',scenes:'局面',meta:'作業中のボード・設定'};
+const durText=s=>s<60?`${s}秒`:s<3600?`${Math.floor(s/60)}分`:`${Math.floor(s/3600)}時間${Math.floor(s%3600/60)}分`;
+function errText(r){
+  const d=new Date(r.t), p=n=>String(n).padStart(2,'0');
+  return [`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}${r.n>1?`（続けて${r.n}回）`:''}`,
+    `${ERR_STORE[r.store]||r.store}の${r.mode==='readonly'?'読み込み':'保存'}: ${r.fixed?'つなぎ直して成功':'失敗'}`,
+    r.away?`直前にアプリを離れていた時間: ${durText(r.away.sec)}（戻ってから${durText(r.away.ago)}後に発生）`:'開いてからアプリを離れていない',
+    ...(r.hidden?['アプリが裏にあるときに発生']:[]),
+    ...(r.closed!=null?[`端末側から接続を切られた: ${durText(r.closed)}前`]:[]),
+    `アプリを開いてから: ${durText(r.up)}`,
+    `エラー: ${r.err}`,...(r.err2?[`やり直したときのエラー: ${r.err2}`]:[]),
+    `開き方: ${r.app?'ホーム画面のアプリ':'ブラウザ'}・版 ${r.ver}`].join('\n');
+}
+function renderErrLog(){
+  const a=errLog().reverse();
+  document.getElementById('errList').innerHTML=a.length?a.map(r=>`<div style="white-space:pre-line;overflow-wrap:anywhere;font-size:13px;padding:8px 0;border-top:1px solid var(--line)">${esc(errText(r))}</div>`).join(''):'<div class="muted">失敗はありません</div>';
+  document.getElementById('errCount').textContent=a.length?`${a.length}件`:'なし';
+  document.getElementById('errBtns').hidden=!a.length;
+}
+document.getElementById('errCopy').onclick=async()=>{
+  const a=errLog().reverse(), txt='戦術ボード 保存の失敗の記録\n\n'+a.map(errText).join('\n\n')+'\n\n端末: '+(a[0]?a[0].ua:'');
+  try{await navigator.clipboard.writeText(txt);toast('コピーしました。LINE などに貼って送れます')}catch(e){prompt('長押しでコピーしてください',txt)}
+};
+document.getElementById('errClear').onclick=()=>{if(!confirm('保存の失敗の記録を消します（メンバーや試合などのデータは消えません）。'))return;try{localStorage.removeItem(ERR_KEY)}catch(e){}renderErrLog()};
+renderErrLog();
 
 // ---------- 利用状況の計測（v1.05.0） ----------
 // アプリを開いた回数とおおよその人数だけを数える。端末内のデータ（選手・試合など）は送らない
